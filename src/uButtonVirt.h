@@ -163,8 +163,8 @@ class uButtonVirt {
         return _state == State::Timeout;
     }
 
-    // вышел таймаут после взаимодействия с кнопкой
-    __attribute__((deprecated("Use timeout() with UB_TOUT_TIME or setTimeout()"))) bool timeout(uint16_t ms) {
+    // вышел таймаут после взаимодействия с кнопкой (ms не более глобально заданного таймаута)
+    bool timeout(uint16_t ms) {
         if (_state == State::WaitTimeout && _getTime() >= ms) _state = State::Timeout;
         return timeout();
     }
