@@ -28,5 +28,5 @@ void loop() {
         if (b.hasClicks()) Serial.print("Clicks: "), Serial.println(b.getClicks());
     }
 
-    if (b.timeout(2000)) Serial.println("Timeout");
+    if (b.timeout()) Serial.println("Timeout");
 }

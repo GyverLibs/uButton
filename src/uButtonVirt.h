@@ -1,6 +1,9 @@
 #pragma once
 #include <Arduino.h>
 
+// добавляет настройки каждому экземпляру класса
+// #define UB_RUNTIME_SETTINGS
+
 #ifndef UB_DEB_TIME
 #define UB_DEB_TIME 50  // дебаунс
 #endif
@@ -21,9 +24,9 @@
 #define UB_CLICK_TIME 500  // ожидание кликов
 #endif
 
-// #ifndef UB_TOUT_TIME
-// #define UB_TOUT_TIME 3000  // таймаут события "таймаут"
-// #endif
+#ifndef UB_TOUT_TIME
+#define UB_TOUT_TIME 3000  // таймаут после взаимодействия (событие "таймаут")
+#endif
 
 class uButtonVirt {
    public:
@@ -46,7 +49,30 @@ class uButtonVirt {
         SkipEvents,    // пропускает события [событие]
     };
 
-    uButtonVirt() : _press(0), _steps(0), _clicks(0), _state(State::Idle) {}
+    uButtonVirt() : _press(0), _steps(0), _state(State::Idle), _clicks(0) {}
+
+#ifdef UB_RUNTIME_SETTINGS
+    void setDebTime(uint16_t ms) { _debTime = _packTime<_DEB_SH>(ms); }
+    void setHoldTime(uint16_t ms) { _holdTime = _packTime<_HOLD_SH>(ms); }
+    void setStepTime(uint16_t ms) { _stepTime = _packTime<_STEP_T_SH>(ms); }
+    void setStepPrd(uint16_t ms) { _stepPrd = _packTime<_STEP_P_SH>(ms); }
+    void setClickTime(uint16_t ms) { _clickTime = _packTime<_CLICK_SH>(ms); }
+    void setTimeout(uint16_t ms) { _toutTime = _packTime<_TOUT_SH>(ms); }
+
+    uint16_t getDebTime() const { return _unpackTime<_DEB_SH>(_debTime); }
+    uint16_t getHoldTime() const { return _unpackTime<_HOLD_SH>(_holdTime); }
+    uint16_t getStepTime() const { return _unpackTime<_STEP_T_SH>(_stepTime); }
+    uint16_t getStepPrd() const { return _unpackTime<_STEP_P_SH>(_stepPrd); }
+    uint16_t getClickTime() const { return _unpackTime<_CLICK_SH>(_clickTime); }
+    uint16_t getTimeout() const { return _unpackTime<_TOUT_SH>(_toutTime); }
+#else
+    uint16_t getDebTime() const { return UB_DEB_TIME; }
+    uint16_t getHoldTime() const { return UB_HOLD_TIME; }
+    uint16_t getStepTime() const { return UB_STEP_TIME; }
+    uint16_t getStepPrd() const { return UB_STEP_PRD; }
+    uint16_t getClickTime() const { return UB_CLICK_TIME; }
+    uint16_t getTimeout() const { return UB_TOUT_TIME; }
+#endif
 
     // сбросить состояние (принудительно закончить обработку)
     void reset() {
@@ -138,12 +164,9 @@ class uButtonVirt {
     }
 
     // вышел таймаут после взаимодействия с кнопкой
-    bool timeout(uint16_t ms) {
-        if (_state == State::WaitTimeout && _getTime() >= ms) {
-            _state = State::Timeout;
-            return true;
-        }
-        return false;
+    __attribute__((deprecated("Use timeout() with UB_TOUT_TIME or setTimeout()"))) bool timeout(uint16_t ms) {
+        if (_state == State::WaitTimeout && _getTime() >= ms) _state = State::Timeout;
+        return timeout();
     }
 
     // кнопка зажата (между press() и release()) [состояние]
@@ -201,9 +224,9 @@ class uButtonVirt {
         return _state == State::WaitClicks;
     }
 
-    // идёт обработка (между первым нажатием и после ожидания кликов) [состояние]
-    bool busy() {
-        return _state != State::Idle;
+    // идёт обработка кнопки, withTimeout учитывает ожидание и событие таймаута [состояние]
+    bool busy(bool withTimeout = true) {
+        return _state != State::Idle && (withTimeout || (_state != State::WaitTimeout && _state != State::Timeout));
     }
 
     // время, которое кнопка удерживается (с начала нажатия), мс
@@ -216,7 +239,7 @@ class uButtonVirt {
             case State::WaitStep:
             case State::Step:
             case State::WaitNextStep:
-                return UB_HOLD_TIME + holdFor();
+                return getHoldTime() + holdFor();
 
             default: return 0;
         }
@@ -235,10 +258,9 @@ class uButtonVirt {
 
             case State::Step:
             case State::WaitNextStep:
-                return UB_STEP_TIME + stepFor();
+                return getStepTime() + stepFor();
 
-            default:
-                return 0;
+            default: return 0;
         }
     }
 
@@ -252,10 +274,9 @@ class uButtonVirt {
         switch (_state) {
             case State::Step:
             case State::WaitNextStep:
-                return _steps * UB_STEP_PRD + _getTime();
+                return _steps * getStepPrd() + _getTime();
 
-            default:
-                return 0;
+            default: return 0;
         }
     }
 
@@ -290,8 +311,9 @@ class uButtonVirt {
         if (_press == pressed) {
             _deb = 0;
         } else {
-            if (!_deb) _deb = millis();
-            else if (uint8_t(uint8_t(millis()) - _deb) >= UB_DEB_TIME) _press = pressed;
+            if (!getDebTime()) _press = pressed;
+            else if (!_deb) _deb = millis();
+            else if (uint8_t(uint8_t(millis()) - _deb) >= getDebTime()) _press = pressed;
         }
         return pollRaw(_press);
     }
@@ -314,7 +336,7 @@ class uButtonVirt {
                 if (!pressed) {
                     _state = State::Click;
                     if (_clicks < _UB_MAX_CLICKS) ++_clicks;
-                } else if (_getTime() >= UB_HOLD_TIME) {
+                } else if (_getTime() >= getHoldTime()) {
                     _state = State::Hold;
                     _resetTime();
                 }
@@ -326,7 +348,7 @@ class uButtonVirt {
 
             case State::WaitStep:
                 if (!pressed) _state = State::ReleaseHold;
-                else if (_getTime() >= UB_STEP_TIME) {
+                else if (_getTime() >= getStepTime()) {
                     _state = State::Step;
                     _resetTime();
                 }
@@ -338,7 +360,7 @@ class uButtonVirt {
 
             case State::WaitNextStep:
                 if (!pressed) _state = State::ReleaseStep;
-                else if (_getTime() >= UB_STEP_PRD) {
+                else if (_getTime() >= getStepPrd()) {
                     _state = State::Step;
                     if (_steps < _UB_MAX_STEPS) ++_steps;
                     _resetTime();
@@ -361,13 +383,13 @@ class uButtonVirt {
 
             case State::Release:
                 _steps = 0;
-                _state = _clicks ? State::WaitClicks : State::WaitTimeout;
+                _state = _clicks ? State::WaitClicks : _endState();
                 _resetTime();
                 break;
 
             case State::WaitClicks:
                 if (pressed) _state = State::Press;
-                else if (_getTime() >= UB_CLICK_TIME) {
+                else if (_getTime() >= getClickTime()) {
                     _state = State::Clicks;
                     _resetTime();
                 }
@@ -375,12 +397,13 @@ class uButtonVirt {
 
             case State::Clicks:
                 _clicks = 0;
-                _state = State::WaitTimeout;
+                _state = _endState();
                 break;
 
             case State::WaitTimeout:
                 if (pressed) _state = State::Press;
-                // else if (_getTime() >= UB_TOUT_TIME) _state = State::Timeout;
+                else if (!getTimeout()) _state = State::Idle;
+                else if (_getTime() >= getTimeout()) _state = State::Timeout;
                 break;
 
             case State::Timeout:
@@ -394,15 +417,15 @@ class uButtonVirt {
    protected:
     void skipToTimeout() {
         _resetTime();
-        _state = State::WaitTimeout;
+        _state = _endState();
     }
     void skipToRelease() {
         _state = State::SkipEvents;
     }
 
    protected:
-    static const uint8_t _UB_MAX_CLICKS = 15;
-    static const uint8_t _UB_MAX_STEPS = 127;
+    static constexpr uint8_t _UB_MAX_CLICKS = (1 << 4) - 1;
+    static constexpr uint8_t _UB_MAX_STEPS = (1 << 7) - 1;
 
     uint16_t _tmr = 0;
     uint8_t _deb = 0;
@@ -410,8 +433,17 @@ class uButtonVirt {
     uint8_t _press : 1;
     uint8_t _steps : 7;
 
-    uint8_t _clicks : 4;
     uint8_t _state : 4;
+    uint8_t _clicks : 4;
+
+#ifdef UB_RUNTIME_SETTINGS
+    uint8_t _debTime = _packTime<_DEB_SH>(UB_DEB_TIME);
+    uint8_t _holdTime = _packTime<_HOLD_SH>(UB_HOLD_TIME);
+    uint8_t _stepTime = _packTime<_STEP_T_SH>(UB_STEP_TIME);
+    uint8_t _stepPrd = _packTime<_STEP_P_SH>(UB_STEP_PRD);
+    uint8_t _clickTime = _packTime<_CLICK_SH>(UB_CLICK_TIME);
+    uint8_t _toutTime = _packTime<_TOUT_SH>(UB_TOUT_TIME);
+#endif
 
    private:
     uint16_t _getTime() {
@@ -420,4 +452,24 @@ class uButtonVirt {
     void _resetTime() {
         _tmr = millis();
     }
+    State _endState() {
+        return getTimeout() ? State::WaitTimeout : State::Idle;
+    }
+
+    template <uint8_t shift>
+    static constexpr uint8_t _packTime(uint16_t ms) {
+        return ms > (255u << shift) ? 255 : (ms ? ((ms - 1) >> shift) + 1 : 0);
+    }
+
+    template <uint8_t shift>
+    static constexpr uint16_t _unpackTime(uint8_t value) {
+        return uint16_t(value) << shift;
+    }
+
+    static constexpr uint8_t _DEB_SH = 0;
+    static constexpr uint8_t _HOLD_SH = 5;
+    static constexpr uint8_t _STEP_T_SH = 5;
+    static constexpr uint8_t _STEP_P_SH = 5;
+    static constexpr uint8_t _CLICK_SH = 5;
+    static constexpr uint8_t _TOUT_SH = 8;
 };
